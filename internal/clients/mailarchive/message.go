@@ -1,0 +1,124 @@
+package mailarchive
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/mail"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jhillyerd/enmime/v2"
+)
+
+type MailMessage struct {
+	Hash       *string
+	MessageId  *string
+	Subject    string
+	From       mail.Address
+	To         []mail.Address
+	Cc         []mail.Address
+	Content    string
+	Date       *time.Time
+	InReplyTo  *string
+	References []string
+}
+
+var referenceRegex = regexp.MustCompile(`<[^>]*>`)
+var archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
+
+func parseMessage(raw []byte, hash string) (MailMessage, error) {
+	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
+	if err != nil {
+		return MailMessage{}, err
+	}
+
+	from, err := addressList(env, "From")
+	if err != nil || len(from) == 0 || from[0].Address == "" {
+		return MailMessage{}, fmt.Errorf("message: missing 'From' address (%q)", hash)
+	}
+
+	to, err := addressList(env, "To")
+	if err != nil {
+		return MailMessage{}, err
+	}
+
+	cc, err := addressList(env, "Cc")
+	if err != nil {
+		return MailMessage{}, err
+	}
+
+	content := env.Text
+	if content == "" {
+		content = env.HTML
+	}
+
+	msg := MailMessage{
+		Subject:    env.GetHeader("Subject"),
+		From:       from[0],
+		To:         to,
+		Cc:         cc,
+		Content:    content,
+		Date:       parseDate(env),
+		MessageId:  trimToPointer(env.GetHeader("Message-Id")),
+		InReplyTo:  trimToPointer(env.GetHeader("In-Reply-To")),
+		References: referenceRegex.FindAllString(env.GetHeader("References"), -1),
+	}
+
+	if hash != "" {
+		msg.Hash = &hash
+	} else if archived := env.GetHeader("Archived-At"); archived != "" {
+		if archivedHash := archivedHashRe.FindStringSubmatch(strings.TrimSpace(archived)); archivedHash != nil {
+			msg.Hash = &archivedHash[1]
+		}
+	}
+
+	return msg, nil
+}
+
+func addressList(env *enmime.Envelope, key string) ([]mail.Address, error) {
+	list, err := env.AddressList(key)
+
+	if err != nil {
+		// "From" is mandatory, other isn't
+		if errors.Is(err, mail.ErrHeaderNotPresent) || key != "From" {
+			return []mail.Address{}, nil
+		}
+
+		return nil, fmt.Errorf("mailarchive: %s: %w", key, err)
+	}
+
+	out := make([]mail.Address, 0, len(list))
+
+	for _, addr := range list {
+		if addr == nil || addr.Address == "" {
+			continue
+		}
+
+		copied := *addr
+		copied.Address = strings.ToLower(copied.Address)
+		out = append(out, copied)
+	}
+
+	return out, nil
+}
+
+func parseDate(env *enmime.Envelope) *time.Time {
+	time, err := env.Date()
+
+	if err != nil {
+		return nil
+	}
+
+	return &time
+}
+
+func trimToPointer(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+
+	return &s
+}
