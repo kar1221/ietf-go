@@ -3,20 +3,26 @@ package rsync
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"iter"
-	"log"
 	"os"
+	"os/exec"
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/kar1221/ietf/internal/logger"
 )
 
-var mboxSep = regexp.MustCompile(`^From \S+[ \t]+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[ \t]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+\d{1,2}[ \t]+\d{2}:\d{2}:\d{2}[ \t]+\d{4}$`)
+var (
+	log     = logger.New("rsync")
+	mboxSep = regexp.MustCompile(`^From \S+[ \t]+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[ \t]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+\d{1,2}[ \t]+\d{2}:\d{2}:\d{2}[ \t]+\d{4}$`)
+)
 
-const maxChunkSize = 1_000_000
+const (
+	endPoint     = "rsync.ietf.org::mailman-archive/"
+	maxChunkSize = 1_000_000
+)
 
 type MBox struct {
 	dataPath     string
@@ -28,17 +34,55 @@ func NewMBox(dataPath, workingGroup string) (*MBox, error) {
 
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() || !isReadable(dir) {
-		return nil, fmt.Errorf("mbox: working group %q not available", workingGroup)
+		return nil, fmt.Errorf("rsync: open working group %q: %w", workingGroup, err)
 	}
 
 	return &MBox{dataPath: dataPath, workingGroup: workingGroup}, nil
+}
+
+func (m *MBox) workingGroupExistsOnRemote(ctx context.Context, workingGroup string) bool {
+	cmd := exec.CommandContext(ctx, "rsync",
+		"--list-only",
+		"--",
+		endPoint+workingGroup,
+	)
+
+	err := cmd.Run()
+	log.Debug(err.Error())
+
+	return err == nil
+}
+
+func (m *MBox) FetchWorkingGroup(ctx context.Context, path, workingGroup string) error {
+	exists := m.workingGroupExistsOnRemote(ctx, workingGroup)
+	if !exists {
+		return fmt.Errorf("rsync: file %q doesn't exist", workingGroup)
+	}
+
+	cmd := exec.CommandContext(ctx, "rsync",
+		"-rltpvz0",
+		"--partial",
+		"--safe-links",
+		endPoint+workingGroup,
+		path,
+	)
+
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("rsync: error syncing %q: %w", workingGroup, err)
+	}
+
+	log.Info("synced working group", "working_group", workingGroup)
+	return nil
 }
 
 func (m *MBox) GetSyncedMboxs() ([]string, error) {
 	path := path.Join(m.dataPath, m.workingGroup)
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, fmt.Errorf("mbox: read dir: %q", path)
+		return nil, fmt.Errorf("rsync: read dir %q: %w", path, err)
 	}
 
 	mboxs := make([]string, 0, len(entries))
@@ -58,7 +102,7 @@ func (m *MBox) Read(ctx context.Context, bucket string) iter.Seq2[string, error]
 	return func(yield func(string, error) bool) {
 		f, err := os.Open(path.Join(m.dataPath, m.workingGroup, bucket+".mail"))
 		if err != nil {
-			yield("", fmt.Errorf("pipeline: open mbox %s/%s: %w", m.workingGroup, bucket, err))
+			yield("", fmt.Errorf("rsync: open mbox %s/%s: %w", m.workingGroup, bucket, err))
 			return
 		}
 		defer f.Close()
@@ -77,7 +121,7 @@ func (m *MBox) Read(ctx context.Context, bucket string) iter.Seq2[string, error]
 			current = nil
 
 			if len(chunk) > maxChunkSize {
-				log.Print("mbox: chunk size exceeds 1MB, the splitters may have failed.\n")
+				log.Warn("Chunk size exceeds 1MB, the splitters may have failed.")
 			}
 
 			return chunk, true
@@ -103,8 +147,8 @@ func (m *MBox) Read(ctx context.Context, bucket string) iter.Seq2[string, error]
 			}
 		}
 
-		if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-			yield("", fmt.Errorf("pipeline: scan mbox %s/%s: %w", m.workingGroup, bucket, err))
+		if err := scanner.Err(); err != nil {
+			yield("", fmt.Errorf("rsync: scan mbox %s/%s: %w", m.workingGroup, bucket, err))
 			return
 		}
 
