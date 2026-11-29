@@ -25,6 +25,35 @@ func NewTaskPool(maxConcurrent int, minInterval time.Duration) *TaskPool {
 	}
 }
 
+func (p *TaskPool) Pause(d time.Duration) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+
+	until := time.Now().Add(d)
+
+	if until.After(p.nextStartAt) {
+		p.nextStartAt = until
+	}
+}
+
+func (p *TaskPool) SetInterval(interval time.Duration) bool {
+	if interval < 0 {
+		return false
+	}
+
+	p.mutex.Lock()
+	p.interval = interval
+	p.mutex.Unlock()
+
+	return true
+}
+
+func (p *TaskPool) SetIntervalFunc(fn func(t time.Duration) time.Duration) bool {
+	interval := fn(p.interval)
+
+	return p.SetInterval(interval)
+}
+
 func (p *TaskPool) Schedule(ctx context.Context, fn func() error) error {
 	select {
 	case p.semaphore <- struct{}{}:
