@@ -37,10 +37,12 @@ func NewManifest(pool *pgxpool.Pool, fetcher DateIndexFetcher) *Manifest {
 	}
 }
 
+// RefreshManifestBucket re-scrapes the date index for one bucket and
+// rewrites its manifest_entries rows. Returns how many rows were written.
 func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket string, force bool) (int, error) {
 	hasBucket, err := m.manifestHasBucket(ctx, list, bucket)
 	if err != nil {
-		return 0, fmt.Errorf("manifest: has bucket check failed: %w", err)
+		return 0, fmt.Errorf("pipeline: refresh manifest %s/%s: has bucket: %w", list, bucket, err)
 	}
 
 	shouldRefresh := force || !isClosed(bucket) || !hasBucket
@@ -96,7 +98,7 @@ func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket strin
 	_, err = db.WithTransaction(ctx, m.pool, func(tx db.Tx) (struct{}, error) {
 		_, err := tx.Exec(ctx, `DELETE FROM manifest_entries WHERE list = $1 AND bucket = $2`, list, bucket)
 		if err != nil {
-			return struct{}{}, fmt.Errorf("pipeline: clear manifest %s/%s: %w", list, bucket, err)
+			return struct{}{}, fmt.Errorf("pipeline: refresh manifest %s/%s: clear: %w", list, bucket, err)
 		}
 
 		for _, r := range rows {
@@ -109,7 +111,7 @@ func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket strin
 				list, bucket, r.hash, r.fetchedAt, r.entryAt)
 
 			if err != nil {
-				return struct{}{}, fmt.Errorf("pipeline: upsert manifest %s/%s/%s: %w", list, bucket, r.hash, err)
+				return struct{}{}, fmt.Errorf("pipeline: refresh manifest %s/%s: upsert: %s: %w", list, bucket, r.hash, err)
 			}
 		}
 
@@ -136,7 +138,6 @@ func (m *Manifest) manifestHasBucket(ctx context.Context, list, bucket string) (
 	return count > 0, nil
 }
 
-// reports whether bucket (yyyy-mm) is a finished month.
 func isClosed(bucket string) bool {
 	parts := strings.Split(bucket, "-")
 	if len(parts) < 2 {

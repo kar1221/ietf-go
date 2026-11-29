@@ -27,14 +27,14 @@ type DateIndexResult struct {
 func ParseDateIndex(page string) ([]IndexEntry, error) {
 	doc, err := html.Parse(strings.NewReader(page))
 	if err != nil {
-		return nil, fmt.Errorf("date-index: parse date index: %w", err)
+		return nil, fmt.Errorf("mailarchive: parse date index: %w", err)
 	}
 
 	container := findElement(doc, func(node *html.Node) bool {
 		return node.Data == "ul" && hasClass(node, "static-index")
 	})
 	if container == nil {
-		return nil, fmt.Errorf("date-index: ul.static-index not found - possible page format change?")
+		return nil, fmt.Errorf("mailarchive: parse date index: ul.static-index not found - possible page format change?")
 	}
 
 	var date string

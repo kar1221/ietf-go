@@ -28,15 +28,15 @@ type MailMessage struct {
 var referenceRegex = regexp.MustCompile(`<[^>]*>`)
 var archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
 
-func parseMessage(raw []byte, hash string) (MailMessage, error) {
+func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
 	if err != nil {
-		return MailMessage{}, err
+		return MailMessage{}, fmt.Errorf("mailarchive: parse message: read envelope: %w", err)
 	}
 
 	from, err := addressList(env, "From")
 	if err != nil || len(from) == 0 || from[0].Address == "" {
-		return MailMessage{}, fmt.Errorf("message: missing 'From' address (%q)", hash)
+		return MailMessage{}, fmt.Errorf("mailarchive: parse message: missing 'From' address (%q)", hash)
 	}
 
 	to, err := addressList(env, "To")
