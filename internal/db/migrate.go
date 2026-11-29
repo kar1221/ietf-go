@@ -4,12 +4,14 @@ import (
 	"context"
 	"embed"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kar1221/ietf/internal/logger"
 )
+
+var log = logger.New("db")
 
 //go:embed migrations/*.sql
 var migrationsFs embed.FS
@@ -49,10 +51,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 				return struct{}{}, fmt.Errorf("db: insert into schema_migrations: %w", err)
 			}
 
-			log.Printf("Applied %s\n", version)
+			log.Info("Db", "migration applied: ", version)
 
 			return struct{}{}, nil
 		})
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -64,7 +69,6 @@ func createSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			version     TEXT PRIMARY KEY,
 			applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 		)`)
-
 	if err != nil {
 		return fmt.Errorf("db: create schema_migrations: %w", err)
 	}
@@ -84,13 +88,13 @@ func getAppliedMigrations(ctx context.Context, pool *pgxpool.Pool) ([]string, er
 		var version string
 		if err := rows.Scan(&version); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, fmt.Errorf("db: scan schema_migrations: %w", err)
 		}
 		applied = append(applied, version)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("db: iterate schema_migrations: %w", err)
 	}
 
 	return applied, nil

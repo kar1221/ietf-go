@@ -2,13 +2,17 @@ package pipeline
 
 import (
 	"context"
-	"log"
+	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kar1221/ietf/internal/clients/mailarchive"
+	"github.com/kar1221/ietf/internal/logger"
 	"github.com/kar1221/ietf/internal/pipeline/store"
 )
+
+var log = logger.New("pipeline")
 
 type MessageFetcher interface {
 	FetchMailMessageByHash(ctx context.Context, list, hash string) (mailarchive.MailMessage, error)
@@ -16,8 +20,9 @@ type MessageFetcher interface {
 
 type ReconcileReport struct {
 	Bucket  string
-	Missing int
+	Gaps    int
 	Fetched int
+	Errored int
 }
 
 type Reconciler struct {
@@ -34,18 +39,21 @@ func NewReconciler(store store.MessageStore, pool *pgxpool.Pool, fetcher Message
 	}
 }
 
-func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (ReconcileReport, error) {
+func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string, force bool) (ReconcileReport, error) {
+	log.Debug(fmt.Sprintf("getting missing hash for %q/%q", list, bucket))
 	missingHashes, err := r.GetMissingHash(ctx, list, bucket)
+	log.Debug(fmt.Sprintf("reconciling, missing hash: %d", len(missingHashes)))
 	if err != nil {
 		return ReconcileReport{}, err
 	}
 
+	report := ReconcileReport{Bucket: bucket, Gaps: len(missingHashes)}
 	if len(missingHashes) == 0 {
-		return ReconcileReport{Bucket: bucket, Missing: 0, Fetched: 0}, nil
+		return report, nil
 	}
 
 	results := make([]mailarchive.MailMessage, len(missingHashes))
-	fetched := make([]bool, len(missingHashes))
+	errs := make([]error, len(missingHashes))
 
 	var waitGroup sync.WaitGroup
 	gate := make(chan struct{}, 20)
@@ -53,16 +61,23 @@ func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (
 	for i, h := range missingHashes {
 		waitGroup.Go(func() {
 			gate <- struct{}{}
-			defer func() { <-gate }()
+			defer func() {
+				<-gate
+				log.Debug("reconcile: Downloaded mail", "hash", h)
+			}()
+
+			log.Debug("reconcile: reconciling...",
+				"hash", h,
+				"list", list)
 
 			msg, err := r.client.FetchMailMessageByHash(ctx, list, h)
 			if err != nil {
-				log.Printf("reconcile: gap fetch %s failed: %v", h, err)
+				log.Debug("reconcile: failed", "hash", h)
+				errs[i] = fmt.Errorf("hash %s: %w", h, err)
 				return
 			}
 
 			results[i] = msg
-			fetched[i] = true
 		})
 	}
 
@@ -71,21 +86,21 @@ func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (
 	messages := make([]mailarchive.MailMessage, 0, len(results))
 
 	for i := range results {
-		if fetched[i] {
+		if errs[i] == nil {
 			messages = append(messages, results[i])
 		}
 	}
 
-	count := len(messages)
-	failed := len(missingHashes) - count
+	report.Fetched = len(messages)
+	report.Errored = len(missingHashes) - len(messages)
 
 	for _, chunk := range chunked(messages, 25) {
 		if _, err := r.messageStore.UpsertMany(ctx, list, bucket, chunk); err != nil {
-			return ReconcileReport{}, err
+			return report, fmt.Errorf("reconcile: store %s/%s: %w", list, bucket, err)
 		}
 	}
 
-	return ReconcileReport{Bucket: bucket, Missing: failed, Fetched: count}, nil
+	return report, errors.Join(errs...)
 }
 
 func (r *Reconciler) GetMissingHash(ctx context.Context, list, bucket string) ([]string, error) {
@@ -95,9 +110,8 @@ func (r *Reconciler) GetMissingHash(ctx context.Context, list, bucket string) ([
 		AND NOT EXISTS (SELECT 1 FROM messages s
 					WHERE s.list = $1 AND s.bucket = $2 AND s.hash = m.hash)`,
 		list, bucket)
-
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reconcile: find missing %s/%s: query: %w", list, bucket, err)
 	}
 	defer rows.Close()
 
@@ -106,13 +120,17 @@ func (r *Reconciler) GetMissingHash(ctx context.Context, list, bucket string) ([
 	for rows.Next() {
 		var hash string
 		if err := rows.Scan(&hash); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reconcile: find missing %s/%s: scan: %w", list, bucket, err)
 		}
 
 		result = append(result, hash)
 	}
 
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reconcile: find missing %s/%s: iterate: %w", list, bucket, err)
+	}
+
+	return result, nil
 }
 
 func chunked[T any](arr []T, size int) [][]T {

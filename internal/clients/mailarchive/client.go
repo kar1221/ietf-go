@@ -3,17 +3,36 @@ package mailarchive
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kar1221/ietf/internal/clients/cache"
+	"github.com/kar1221/ietf/internal/logger"
 	"github.com/kar1221/ietf/internal/network"
 )
 
-const BASE = "https://mailarchive.ietf.org"
+var log = logger.New("mailarchive")
+
+const (
+	BASE          = "https://mailarchive.ietf.org"
+	maxRetryDelay = 5 * time.Minute
+)
+
+type retryableError struct {
+	status int
+	after  time.Duration
+	url    string
+}
+
+func (e retryableError) Error() string {
+	return fmt.Sprintf("mailarchive: status %d for %q", e.status, e.url)
+}
 
 type Client struct {
 	httpc    *http.Client
@@ -37,7 +56,7 @@ func (c *Client) FetchMailMessageByHash(ctx context.Context, list, hash string) 
 		return MailMessage{}, err
 	}
 
-	return parseMessage(raw, hash)
+	return ParseMessage(raw, hash)
 }
 
 func (c *Client) FetchMessagesCount(ctx context.Context, list, start, end string) (int, error) {
@@ -75,7 +94,7 @@ func (c *Client) FetchDateIndexByBucket(ctx context.Context, list, bucket string
 	cacheKey := list + "/" + year
 
 	if cached, ok := c.cache.Get(cacheKey); ok {
-		log.Printf("Date index cache hit: %q\n", cacheKey)
+		log.Debug("Mailarchive", "cache key hit: ", cacheKey)
 		return DateIndexResult{Entry: cached, DidRedirect: true}, nil
 	}
 
@@ -104,10 +123,44 @@ func (c *Client) FetchDateIndexByBucket(ctx context.Context, list, bucket string
 	}
 
 	return DateIndexResult{Entry: entries, DidRedirect: redirected}, nil
-
 }
 
 func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, error) {
+	const maxAttempts = 5
+	backoff := 3 * time.Second
+
+	var last error
+
+	for attempts := range maxAttempts {
+		body, err := c.fetchOnce(ctx, endPoint)
+
+		if err == nil {
+			return body, nil
+		}
+
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		var retry retryableError
+		if !errors.As(err, &retry) {
+			return nil, err
+		}
+
+		delay := max(backoff, retry.after)
+		delay += jitter(delay)
+
+		c.taskPool.Pause(delay)
+		log.Warn("retrying", "url", endPoint, "status", retry.status, "attempt", attempts+1, "delay", delay)
+
+		backoff *= 2
+		last = err
+	}
+
+	return nil, fmt.Errorf("mailarchive: %q failed after %d attempts: %w", endPoint, maxAttempts, last)
+}
+
+func (c *Client) fetchOnce(ctx context.Context, endPoint string) ([]byte, error) {
 	var body []byte
 
 	err := c.taskPool.Schedule(ctx, func() error {
@@ -120,23 +173,65 @@ func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, e
 
 		res, err := c.httpc.Do(req)
 		if err != nil {
-			return err
+			return &retryableError{url: endPoint}
 		}
 		defer res.Body.Close()
 
-		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("mailarchive: status %d for %q", res.StatusCode, endPoint)
+		if res.StatusCode == http.StatusOK {
+			b, readErr := io.ReadAll(res.Body)
+			body = b
+			return readErr
 		}
 
-		var readErr error
-		body, readErr = io.ReadAll(res.Body)
+		if res.StatusCode == http.StatusTooManyRequests {
+			after, _ := parseRetryAfter(res.Header.Get("Retry-After"), time.Now(), maxRetryDelay)
 
-		return readErr
+			return &retryableError{status: res.StatusCode, after: after, url: endPoint}
+		}
+
+		return fmt.Errorf("mailarchive: status %d for %q", res.StatusCode, endPoint)
 	})
 
-	if err != nil {
-		return nil, err
+	return body, err
+}
+
+func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+
+	if value == "" {
+		return 0, false
 	}
 
-	return body, nil
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if seconds < 0 {
+			return 0, false
+		}
+
+		if seconds > int64(maxDelay/time.Second) {
+			return maxDelay, false
+		}
+
+		return time.Duration(seconds) * time.Second, true
+	}
+
+	retryTime, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
+	}
+
+	delay := retryTime.Sub(now)
+
+	if delay < 0 {
+		delay = 0
+	}
+
+	if delay > maxDelay {
+		delay = maxDelay
+	}
+
+	return delay, true
+}
+
+func jitter(d time.Duration) time.Duration {
+	return time.Duration(rand.Int64N(int64(d/2) + 1))
 }

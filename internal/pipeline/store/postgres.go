@@ -3,15 +3,16 @@ package store
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/mail"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kar1221/ietf/internal/clients/mailarchive"
 	"github.com/kar1221/ietf/internal/db"
+	"github.com/kar1221/ietf/internal/logger"
 )
+
+var log = logger.New("store")
 
 type PostgresMessageStore struct {
 	pool *pgxpool.Pool
@@ -39,7 +40,6 @@ func (s *PostgresMessageStore) UpsertMany(ctx context.Context, list, bucket stri
 
 			key := identityKey(msg)
 			if key == "" {
-				log.Println("postgres_store: message has no hash nor messageId, ignoring...")
 				continue
 			}
 
@@ -56,7 +56,6 @@ func (s *PostgresMessageStore) GetByBucket(ctx context.Context, list, bucket str
 				sent_at, message_id, in_reply_to, reference
 		FROM messages
 		WHERE (list = $1 AND bucket = $2)`, list, bucket)
-
 	if err != nil {
 		return nil, err
 	}
@@ -101,9 +100,8 @@ func (s *PostgresMessageStore) HashesInBucket(ctx context.Context, list, bucket 
 			SELECT hash FROM messages
 			WHERE (list = $1 AND bucket = $2 AND hash IS NOT NULL)
 		`, list, bucket)
-
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("store: get by bucket %s/%s: query: %w", list, bucket, err)
 	}
 	defer rows.Close()
 
@@ -112,13 +110,17 @@ func (s *PostgresMessageStore) HashesInBucket(ctx context.Context, list, bucket 
 	for rows.Next() {
 		var hash string
 		if err := rows.Scan(&hash); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("store: get by bucket %s/%s: scan: %w", list, bucket, err)
 		}
 
 		out[hash] = struct{}{}
 	}
 
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: get by bucket: %s/%s: iterate: %w", list, bucket, err)
+	}
+
+	return out, nil
 }
 
 func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, list, bucket string, msg mailarchive.MailMessage) (UpsertResult, error) {
@@ -127,7 +129,7 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 	}
 
 	if msg.Hash == nil && msg.MessageId == nil {
-		log.Println("postgres_store: message has no hash nor messageId, ignoring...")
+		log.Warn("message has no hash nor messageId: ", "subject", msg.Subject)
 		return Ignored, nil
 	}
 
@@ -175,13 +177,23 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 		row := found[0]
 
 		if row.hash != nil && msg.Hash != nil && *row.hash != *msg.Hash {
-			log.Printf("postgres_store: identity conflict - stored hash: %s vs incoming %s for %s|%s|%s (%s)",
-				*row.hash, *msg.Hash, list, bucket, msg.Subject, orEmpty(msg.MessageId))
+			log.Warn("Identity conflict on hash, overwritting hash", "\n",
+				"list: ", list, "\n",
+				"bucket: ", bucket, "\n",
+				"subject: ", msg.Subject, "\n",
+				"stored: ", *row.hash, "\n",
+				"incoming: ", *msg.Hash, "\n",
+				"message_id: ", orEmpty(msg.MessageId))
 		}
 
 		if row.messageID != nil && msg.MessageId != nil && *row.messageID != *msg.MessageId {
-			log.Printf("postgres_store: identity conflict - stored messageId: %s vs incoming %s for %s|%s|%s (%s)",
-				*row.messageID, *msg.MessageId, list, bucket, msg.Subject, orEmpty(msg.Hash))
+			log.Warn("Identity conflict on message_id", "\n",
+				"list: ", list, "\n",
+				"bucket: ", bucket, "\n",
+				"subject: ", msg.Subject, "\n",
+				"stored: ", *row.messageID, "\n",
+				"incoming: ", *msg.MessageId, "\n",
+				"hash: ", orEmpty(msg.Hash))
 		}
 
 		if err := updateWith(ctx, db, row.id, bucket, msg); err != nil {
@@ -196,8 +208,12 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 			ids = append(ids, fmt.Sprintf("%d", f.id))
 		}
 
-		log.Printf("postgres_store: Collapse needed: msg matched rows %s (hash=%s, messageId=%s) — leaving duplicate for manual merge",
-			strings.Join(ids, ", "), orEmpty(msg.Hash), orEmpty(msg.MessageId))
+		log.Warn("Duplicate rows require manual merge, ignoring",
+			"list", list,
+			"bucket", bucket,
+			"ids", ids,
+			"hash", orEmpty(msg.Hash),
+			"message_id", orEmpty(msg.MessageId))
 
 		return Ignored, nil
 	}
@@ -222,7 +238,7 @@ func updateWith(ctx context.Context, q db.Execer, id int64, bucket string, msg m
 	_, err := q.Exec(ctx, `
 		UPDATE messages SET
 			bucket      = $2, -- Prefer bucket from date index page.
-			hash        = COALESCE(hash, $3),
+			hash        = $3, -- Prefer hash from date index page
 			message_id  = COALESCE(message_id, $4),
 			subject     = COALESCE(NULLIF(subject, ''), $5),
 			from_name   = COALESCE(NULLIF(from_name, ''), $6),
