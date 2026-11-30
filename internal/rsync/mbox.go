@@ -25,19 +25,11 @@ const (
 )
 
 type MBox struct {
-	dataPath     string
-	workingGroup string
+	dataPath string
 }
 
-func NewMBox(dataPath, workingGroup string) (*MBox, error) {
-	dir := path.Join(dataPath, workingGroup)
-
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() || !isReadable(dir) {
-		return nil, fmt.Errorf("rsync: open working group %q: %w", workingGroup, err)
-	}
-
-	return &MBox{dataPath: dataPath, workingGroup: workingGroup}, nil
+func NewMBox(dataPath string) *MBox {
+	return &MBox{dataPath: dataPath}
 }
 
 func (m *MBox) workingGroupExistsOnRemote(ctx context.Context, workingGroup string) bool {
@@ -48,38 +40,47 @@ func (m *MBox) workingGroupExistsOnRemote(ctx context.Context, workingGroup stri
 	)
 
 	err := cmd.Run()
-	log.Debug(err.Error())
+	if err != nil {
+		log.Error(err.Error())
+	}
 
 	return err == nil
 }
 
-func (m *MBox) FetchWorkingGroup(ctx context.Context, path, workingGroup string) error {
-	exists := m.workingGroupExistsOnRemote(ctx, workingGroup)
+func (m *MBox) FetchWorkingGroup(ctx context.Context, list string) error {
+	dir := path.Join(m.dataPath, list)
+
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() || !isReadable(dir) {
+		return fmt.Errorf("rsync: open working group %q: %w", list, err)
+	}
+
+	exists := m.workingGroupExistsOnRemote(ctx, list)
 	if !exists {
-		return fmt.Errorf("rsync: file %q doesn't exist", workingGroup)
+		return fmt.Errorf("rsync: file %q doesn't exist", list)
 	}
 
 	cmd := exec.CommandContext(ctx, "rsync",
 		"-rltpvz0",
 		"--partial",
 		"--safe-links",
-		endPoint+workingGroup,
-		path,
+		endPoint+list,
+		m.dataPath,
 	)
 
-	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("rsync: error syncing %q: %w", workingGroup, err)
+		return fmt.Errorf("rsync: error syncing %q: %w", list, err)
 	}
 
-	log.Info("synced working group", "working_group", workingGroup)
+	log.Info("synced working group", "working_group", list)
 	return nil
 }
 
-func (m *MBox) GetSyncedMboxs() ([]string, error) {
-	path := path.Join(m.dataPath, m.workingGroup)
+func (m *MBox) GetLocalMessages(list string) ([]string, error) {
+	path := path.Join(m.dataPath, list)
+
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return nil, fmt.Errorf("rsync: read dir %q: %w", path, err)
@@ -98,13 +99,14 @@ func (m *MBox) GetSyncedMboxs() ([]string, error) {
 	return mboxs, nil
 }
 
-func (m *MBox) Read(ctx context.Context, bucket string) iter.Seq2[string, error] {
+func (m *MBox) Read(ctx context.Context, list, bucket string) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		f, err := os.Open(path.Join(m.dataPath, m.workingGroup, bucket+".mail"))
+		f, err := os.Open(path.Join(m.dataPath, list, bucket+".mail"))
 		if err != nil {
-			yield("", fmt.Errorf("rsync: open mbox %s/%s: %w", m.workingGroup, bucket, err))
+			yield("", fmt.Errorf("rsync: open mbox %s/%s: %w", list, bucket, err))
 			return
 		}
+
 		defer f.Close()
 
 		scanner := bufio.NewScanner(f)
@@ -148,7 +150,7 @@ func (m *MBox) Read(ctx context.Context, bucket string) iter.Seq2[string, error]
 		}
 
 		if err := scanner.Err(); err != nil {
-			yield("", fmt.Errorf("rsync: scan mbox %s/%s: %w", m.workingGroup, bucket, err))
+			yield("", fmt.Errorf("rsync: scan mbox %s/%s: %w", list, bucket, err))
 			return
 		}
 
