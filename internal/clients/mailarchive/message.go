@@ -14,7 +14,7 @@ import (
 
 type MailMessage struct {
 	Hash       *string
-	MessageId  *string
+	MessageID  *string
 	Subject    string
 	From       mail.Address
 	To         []mail.Address
@@ -72,7 +72,7 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 		Cc:         cc,
 		Content:    content,
 		Date:       parseDate(env),
-		MessageId:  trimToPointer(env.GetHeader("Message-Id")),
+		MessageID:  trimToPointer(env.GetHeader("Message-Id")),
 		InReplyTo:  trimToPointer(env.GetHeader("In-Reply-To")),
 		References: referenceRegex.FindAllString(env.GetHeader("References"), -1),
 	}

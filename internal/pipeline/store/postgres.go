@@ -80,7 +80,7 @@ func (s *PostgresMessageStore) GetByBucket(ctx context.Context, list, bucket str
 
 		out = append(out, mailarchive.MailMessage{
 			Hash:       hash,
-			MessageId:  messageID,
+			MessageID:  messageID,
 			Subject:    subject,
 			From:       mail.Address{Name: fromName, Address: fromAddr},
 			To:         addressesFromStrings(toAddrs),
@@ -128,7 +128,7 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 		return "", err
 	}
 
-	if msg.Hash == nil && msg.MessageId == nil {
+	if msg.Hash == nil && msg.MessageID == nil {
 		log.Warn("message has no hash nor messageId: ", "subject", msg.Subject)
 		return Ignored, nil
 	}
@@ -145,7 +145,7 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 		SELECT id, hash, message_id FROM messages
 		WHERE (list = $1 AND hash IS NOT NULL AND hash = $2)
 		OR (list = $1 AND message_id IS NOT NULL AND message_id = $3)
-		`, list, msg.Hash, msg.MessageId)
+		`, list, msg.Hash, msg.MessageID)
 	if err != nil {
 		return "", err
 	}
@@ -183,16 +183,16 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 				"subject: ", msg.Subject, "\n",
 				"stored: ", *row.hash, "\n",
 				"incoming: ", *msg.Hash, "\n",
-				"message_id: ", orEmpty(msg.MessageId))
+				"message_id: ", orEmpty(msg.MessageID))
 		}
 
-		if row.messageID != nil && msg.MessageId != nil && *row.messageID != *msg.MessageId {
+		if row.messageID != nil && msg.MessageID != nil && *row.messageID != *msg.MessageID {
 			log.Warn("Identity conflict on message_id", "\n",
 				"list: ", list, "\n",
 				"bucket: ", bucket, "\n",
 				"subject: ", msg.Subject, "\n",
 				"stored: ", *row.messageID, "\n",
-				"incoming: ", *msg.MessageId, "\n",
+				"incoming: ", *msg.MessageID, "\n",
 				"hash: ", orEmpty(msg.Hash))
 		}
 
@@ -213,7 +213,7 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 			"bucket", bucket,
 			"ids", ids,
 			"hash", orEmpty(msg.Hash),
-			"message_id", orEmpty(msg.MessageId))
+			"message_id", orEmpty(msg.MessageID))
 
 		return Ignored, nil
 	}
@@ -224,7 +224,7 @@ func insertWith(ctx context.Context, db db.Execer, list, bucket string, msg mail
 		INSERT INTO messages
 		(list, bucket, hash, message_id, subject, from_name, from_address, content, sent_at, in_reply_to, reference, to_addrs, cc_addrs)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		list, bucket, msg.Hash, msg.MessageId, msg.Subject,
+		list, bucket, msg.Hash, msg.MessageID, msg.Subject,
 		msg.From.Name, msg.From.Address, msg.Content, msg.Date,
 		msg.InReplyTo, msg.References, addrStrings(msg.To), addrStrings(msg.Cc))
 	if err != nil {
@@ -250,7 +250,7 @@ func updateWith(ctx context.Context, q db.Execer, id int64, bucket string, msg m
 			to_addrs    = COALESCE(NULLIF(to_addrs, '{}'), $12),
 			cc_addrs    = COALESCE(NULLIF(cc_addrs, '{}'), $13)
 		WHERE id = $1`,
-		id, bucket, msg.Hash, msg.MessageId, msg.Subject,
+		id, bucket, msg.Hash, msg.MessageID, msg.Subject,
 		msg.From.Name, msg.From.Address, msg.Content, msg.Date,
 		msg.InReplyTo, msg.References, addrStrings(msg.To), addrStrings(msg.Cc))
 	if err != nil {
@@ -290,8 +290,8 @@ func identityKey(msg mailarchive.MailMessage) string {
 		return *msg.Hash
 	}
 
-	if msg.MessageId != nil {
-		return *msg.MessageId
+	if msg.MessageID != nil {
+		return *msg.MessageID
 	}
 
 	return ""

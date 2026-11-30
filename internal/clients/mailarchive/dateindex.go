@@ -68,9 +68,8 @@ func ParseDateIndex(page string) ([]IndexEntry, error) {
 	return entries, nil
 }
 
-func GetRedirectUrl(page string) (string, bool) {
+func GetRedirectURL(page string) (string, bool) {
 	doc, err := html.Parse(strings.NewReader(page))
-
 	if err != nil {
 		return "", false
 	}

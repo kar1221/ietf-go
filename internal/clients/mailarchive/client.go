@@ -105,9 +105,9 @@ func (c *Client) FetchDateIndexByBucket(ctx context.Context, list, bucket string
 		return DateIndexResult{}, err
 	}
 
-	redirectUrl, redirected := GetRedirectUrl(string(body))
+	redirectURL, redirected := GetRedirectURL(string(body))
 	if redirected {
-		body, err = c.fetchScheduled(ctx, redirectUrl)
+		body, err = c.fetchScheduled(ctx, redirectURL)
 		if err != nil {
 			return DateIndexResult{}, err
 		}
