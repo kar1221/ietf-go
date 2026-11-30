@@ -2,20 +2,25 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
 	"os"
 
 	"github.com/joho/godotenv"
 	"github.com/kar1221/ietf/internal/db"
+	"github.com/kar1221/ietf/internal/logger"
 )
 
+var log = logger.New("migrate.main")
+
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Fatal("Error loading .env file")
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Fatal("Cannot load .env file")
 	}
 
-	url, ok := os.LookupEnv("DATABASE_URL")
-	if !ok || url == "" {
+	logger.Setup()
+
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
 		log.Fatal("DATABASE_URL is unset")
 	}
 
@@ -23,12 +28,13 @@ func main() {
 
 	pool, err := db.Open(ctx, url)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal("Migrate", "Connect to db err", err)
 	}
 	defer pool.Close()
 
-	log.Print("Running migrations...")
+	log.Info("Migrate", "Running migrations ...")
 	if err := db.Migrate(ctx, pool); err != nil {
-		log.Fatal(err)
+		log.Error("Migrate", err)
+		os.Exit(1)
 	}
 }
