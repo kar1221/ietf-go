@@ -142,7 +142,7 @@ func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, e
 			return nil, ctx.Err()
 		}
 
-		var retry retryableError
+		var retry *retryableError
 		if !errors.As(err, &retry) {
 			return nil, err
 		}
