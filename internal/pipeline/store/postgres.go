@@ -1,3 +1,4 @@
+// Package store is for handling upserting data to the local database
 package store
 
 import (

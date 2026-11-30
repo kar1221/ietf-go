@@ -1,3 +1,4 @@
+// Package pipeline mirrors the ietf documents and mails to the local database
 package pipeline
 
 import (

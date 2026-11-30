@@ -1,3 +1,5 @@
+// Package mailarchive handles request to the ietf mailarchive website through apis
+// while provides some useful utilities for dealing with the mails
 package mailarchive
 
 import (
