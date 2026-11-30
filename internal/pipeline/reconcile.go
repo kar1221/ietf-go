@@ -63,7 +63,6 @@ func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (
 			gate <- struct{}{}
 			defer func() {
 				<-gate
-				log.Debug("reconcile: Downloaded mail", "hash", h)
 			}()
 
 			log.Debug("reconcile: reconciling...",
