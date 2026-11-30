@@ -49,12 +49,15 @@ func (q *Query) GetMissingHash(ctx context.Context, list, bucket string) ([]stri
 	return result, nil
 }
 
-func (q *Query) IsLocallySaved(ctx context.Context, list, bucket string, message mailarchive.MailMessage) (bool, error) {
+func (q *Query) IsLocallySaved(ctx context.Context, list string, message mailarchive.MailMessage) (bool, error) {
 	row := q.pool.QueryRow(ctx, `
 		SELECT count(*)::int as count FROM messages m
-		WHERE (m.hash = $1 OR m.message_id = $2) AND
-					(m.list = $3 AND m.bucket = $4)
-	`, message.Hash, message.MessageID, list, bucket)
+			WHERE m.list = $1
+				AND (
+					(m.hash IS NOT NULL AND m.hash = $2) OR
+					(m.message_id IS NOT NULL AND m.message_id = $3)
+				)
+	`, list, message.Hash, message.MessageID)
 
 	var count int
 	if err := row.Scan(&count); err != nil {

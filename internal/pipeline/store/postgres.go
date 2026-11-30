@@ -129,8 +129,8 @@ func (s *PostgresMessageStore) upsertWith(ctx context.Context, db db.Execer, lis
 		return "", err
 	}
 
-	if msg.Hash == nil && msg.MessageID == nil {
-		log.Warn("message has no hash nor messageId: ", "subject", msg.Subject)
+	if msg.Hash == nil {
+		log.Warn("message has no canonical date-index hash", "subject", msg.Subject)
 		return Ignored, nil
 	}
 

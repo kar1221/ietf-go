@@ -124,6 +124,49 @@ func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket strin
 	return len(rows), nil
 }
 
+func (m *Manifest) HashesForBucket(ctx context.Context, list, bucket string) (map[string]struct{}, error) {
+	rows, err := m.pool.Query(ctx, `
+		SELECT hash FROM manifest_entries
+		WHERE list = $1 AND bucket = $2`, list, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline: manifest hashes %s/%s: query: %w", list, bucket, err)
+	}
+	defer rows.Close()
+
+	out := make(map[string]struct{})
+
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, fmt.Errorf("pipeline: manifest hashes %s/%s: scan: %w", list, bucket, err)
+		}
+		out[hash] = struct{}{}
+	}
+
+	return out, rows.Err()
+}
+
+func (m *Manifest) Buckets(ctx context.Context, list string) ([]string, error) {
+	rows, err := m.pool.Query(ctx, `
+		SELECT DISTINCT bucket FROM manifest_entries WHERE list = $1`, list)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline: manifest buckets %s: query: %w", list, err)
+	}
+	defer rows.Close()
+
+	var out []string
+
+	for rows.Next() {
+		var bucket string
+		if err := rows.Scan(&bucket); err != nil {
+			return nil, fmt.Errorf("pipeline: manifest buckets %s: scan: %w", list, err)
+		}
+		out = append(out, bucket)
+	}
+
+	return out, rows.Err()
+}
+
 func (m *Manifest) manifestHasBucket(ctx context.Context, list, bucket string) (bool, error) {
 	var count int
 

@@ -77,7 +77,9 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 		References: referenceRegex.FindAllString(env.GetHeader("References"), -1),
 	}
 
-	if archived := env.GetHeader("Archived-At"); archived != "" {
+	if hash != "" {
+		msg.Hash = &hash
+	} else if archived := env.GetHeader("Archived-At"); archived != "" {
 		if archivedHash := archivedHashRe.FindStringSubmatch(strings.TrimSpace(archived)); archivedHash != nil {
 			msg.Hash = &archivedHash[1]
 		}
