@@ -30,7 +30,16 @@ var (
 	archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
 )
 
-func ParseMessage(raw []byte) (MailMessage, error) {
+// ParseMessage will parse the raw bytes of the mail and return a parsed MailMessage struct
+//
+// Argument hash is optional, if not provided, it will infer its own from the Archived-At
+// header,
+//
+// which is likely not you want if you want to keep messages hashes identical to
+// the date index website.
+//
+// So provide one if you're fetching hash from the date index website.
+func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
 	if err != nil {
 		return MailMessage{}, fmt.Errorf("mailarchive: parse message: read envelope: %w", err)

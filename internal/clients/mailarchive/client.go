@@ -56,7 +56,7 @@ func (c *Client) FetchMailMessageByHash(ctx context.Context, list, hash string) 
 		return MailMessage{}, err
 	}
 
-	return ParseMessage(raw)
+	return ParseMessage(raw, hash)
 }
 
 func (c *Client) FetchMessagesCount(ctx context.Context, list, start, end string) (int, error) {
