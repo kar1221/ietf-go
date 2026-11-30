@@ -54,7 +54,7 @@ func (q *Query) IsLocallySaved(ctx context.Context, list, bucket string, message
 		SELECT count(*)::int as count FROM messages m
 		WHERE (m.hash = $1 OR m.message_id = $2) AND
 					(m.list = $3 AND m.bucket = $4)
-	`, message.Hash, message.MessageId, list, bucket)
+	`, message.Hash, message.MessageID, list, bucket)
 
 	var count int
 	if err := row.Scan(&count); err != nil {
