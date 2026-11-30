@@ -2,22 +2,48 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"os"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/kar1221/ietf/internal/clients/mailarchive"
 	"github.com/kar1221/ietf/internal/db"
+	"github.com/kar1221/ietf/internal/logger"
 	"github.com/kar1221/ietf/internal/pipeline"
+	"github.com/kar1221/ietf/internal/pipeline/store"
 	"github.com/kar1221/ietf/internal/rsync"
+)
+
+var (
+	errUsage = errors.New("usage error")
+	log      = logger.New("pipeline.main")
 )
 
 type env struct {
 	dataPath string
 	pool     *pgxpool.Pool
+}
+
+type deps struct {
+	store      store.MessageStore
+	client     *mailarchive.Client
+	manifest   *pipeline.Manifest
+	reconciler *pipeline.Reconciler
+}
+
+func newDeps(e env) deps {
+	client := mailarchive.New()
+	st := store.NewPostgresMessageStore(e.pool)
+	return deps{
+		store:      st,
+		manifest:   pipeline.NewManifest(e.pool, client),
+		reconciler: pipeline.NewReconciler(st, e.pool, client),
+		client:     client,
+	}
 }
 
 func usage() {
@@ -33,25 +59,28 @@ examples:
 }
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Fatal("Error loading .env file")
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Fatal("Pipeline", "Error loading .env file")
+		os.Exit(1)
 	}
+
+	logger.Setup()
 
 	url, ok := os.LookupEnv("DATABASE_URL")
 	if !ok || url == "" {
-		log.Fatal("DATABASE_URL is unset")
+		log.Fatal("Pipeline", "DATABASE_URL is unset")
 	}
 
 	dataPath, ok := os.LookupEnv("DATAPATH")
 	if !ok || dataPath == "" {
-		log.Fatal("DATAPATH is unset")
+		log.Fatal("Pipeline", "DATAPATH is unset")
 	}
 
 	ctx := context.Background()
 
 	pool, err := db.Open(ctx, url)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal("Pipeline", err)
 	}
 	defer pool.Close()
 
@@ -67,7 +96,11 @@ func main() {
 	}
 
 	if err := run(ctx, env, args); err != nil {
-		log.Fatal(err)
+		if errors.Is(err, errUsage) {
+			usage()
+			os.Exit(2)
+		}
+		log.Fatal("Pipeline", err)
 	}
 }
 
@@ -75,8 +108,8 @@ func run(ctx context.Context, env env, args []string) error {
 	cmd, rest := args[0], args[1:]
 
 	switch cmd {
-	case "manifest":
-		return runManifest(ctx, env, rest)
+	case "sync":
+		return runSync(ctx, env, rest)
 	default:
 		usage()
 		return fmt.Errorf("pipeline: unknown command %q", cmd)
@@ -84,38 +117,35 @@ func run(ctx context.Context, env env, args []string) error {
 }
 
 func runSync(ctx context.Context, env env, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("sync: usage: sync <list>")
+	f := flag.NewFlagSet("sync", flag.ExitOnError)
+
+	force := f.Bool("force", false, "sync even for closed, already-seeded bucket")
+
+	if err := f.Parse(args); err != nil {
+		log.Debug(strings.Join(args, " "))
+		return err
 	}
 
-	list := args[0]
-
-	err := rsync.FetchWorkingGroup(ctx, env.dataPath, list)
-	if err != nil {
-		return fmt.Errorf("sync: fetch working group err: %w", err)
+	if f.NArg() < 1 {
+		return fmt.Errorf("sync <list> [-force]: %w", errUsage)
 	}
 
-	mbox, err := rsync.NewMBox(env.dataPath, list)
-	if err != nil {
-		return fmt.Errorf("sync: mbox create error: %w", err)
+	list := f.Arg(0)
+
+	log.Info("Syncing", "list", list, "force", *force)
+
+	mbox := rsync.NewMBox(env.dataPath)
+
+	if err := mbox.FetchWorkingGroup(ctx, list); err != nil {
+		return err
 	}
 
-	buckets, err := mbox.GetSyncedMboxs()
-	if err != nil {
-		return fmt.Errorf("sync: error get synced mbox: %w", err)
-	}
+	d := newDeps(env)
+	syncer := pipeline.NewSyncer(mbox, d.client, env.pool, d.store, d.manifest, d.reconciler)
 
-	client := mailarchive.New()
-	manifest := pipeline.NewManifest(env.pool, client)
+	err := syncer.Run(ctx, list, *force)
 
-	for _, b := range buckets {
-		count, err := manifest.RefreshManifestBucket(ctx, list, b, false)
-		if err != nil {
-			return fmt.Errorf("sync: refresh manifest failed: %w", err)
-		}
-		log.Printf("sync: refreshed %d manifest entries\n", count)
-	}
-
+	return err
 }
 
 func runManifest(ctx context.Context, env env, args []string) error {
@@ -136,12 +166,10 @@ func runManifest(ctx context.Context, env env, args []string) error {
 	client := mailarchive.New()
 	manifest := pipeline.NewManifest(env.pool, client)
 
-	written, err := manifest.RefreshManifestBucket(ctx, list, bucket, *force)
+	_, err := manifest.RefreshManifestBucket(ctx, list, bucket, *force)
 	if err != nil {
 		return err
 	}
-
-	fmt.Printf("manifest %s/%s: %d entries written\n", list, bucket, written)
 
 	return nil
 }
