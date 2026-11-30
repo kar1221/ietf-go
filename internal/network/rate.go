@@ -72,32 +72,27 @@ func (p *TaskPool) Schedule(ctx context.Context, fn func() error) error {
 }
 
 func (p *TaskPool) waitTurn(ctx context.Context) error {
-	p.mutex.Lock()
+	for {
+		p.mutex.Lock()
 
-	now := time.Now()
+		now := time.Now()
 
-	if now.After(p.nextStartAt) {
-		p.nextStartAt = now
-	}
+		if now.After(p.nextStartAt) {
+			p.nextStartAt = now.Add(p.interval)
+			p.mutex.Unlock()
+			return nil
+		}
 
-	start := p.nextStartAt
-	p.nextStartAt = start.Add(p.interval)
+		delay := p.nextStartAt.Sub(now)
+		p.mutex.Unlock()
 
-	p.mutex.Unlock()
+		timer := time.NewTimer(delay)
 
-	duration := start.Sub(now)
-
-	if duration <= 0 {
-		return nil
-	}
-
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
 	}
 }
