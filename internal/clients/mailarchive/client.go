@@ -151,7 +151,12 @@ func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, e
 		delay += jitter(delay)
 
 		c.taskPool.Pause(delay)
-		log.Warn("retrying", "url", endPoint, "status", retry.status, "attempt", attempts+1, "delay", delay)
+		c.taskPool.SetIntervalFunc(func(t time.Duration) time.Duration {
+			newSec := t.Seconds() * 1.1
+			log.Info("rate limit hit, increasing interval", "sec", newSec)
+			return time.Duration(newSec)
+		})
+		log.Info("retrying", "url", endPoint, "status", retry.status, "attempt", attempts+1, "delay", delay)
 
 		backoff *= 2
 		last = err
@@ -186,6 +191,8 @@ func (c *Client) fetchOnce(ctx context.Context, endPoint string) ([]byte, error)
 		if res.StatusCode == http.StatusTooManyRequests {
 			after, _ := parseRetryAfter(res.Header.Get("Retry-After"), time.Now(), maxRetryDelay)
 
+			log.Debug("Retrying", "after", after.Seconds())
+
 			return &retryableError{status: res.StatusCode, after: after, url: endPoint}
 		}
 
@@ -219,15 +226,7 @@ func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) (time.
 		return 0, false
 	}
 
-	delay := retryTime.Sub(now)
-
-	if delay < 0 {
-		delay = 0
-	}
-
-	if delay > maxDelay {
-		delay = maxDelay
-	}
+	delay := min(max(retryTime.Sub(now), 0), maxDelay)
 
 	return delay, true
 }
