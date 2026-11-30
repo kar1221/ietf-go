@@ -25,10 +25,12 @@ type MailMessage struct {
 	References []string
 }
 
-var referenceRegex = regexp.MustCompile(`<[^>]*>`)
-var archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
+var (
+	referenceRegex = regexp.MustCompile(`<[^>]*>`)
+	archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
+)
 
-func ParseMessage(raw []byte, hash string) (MailMessage, error) {
+func ParseMessage(raw []byte) (MailMessage, error) {
 	env, err := enmime.ReadEnvelope(bytes.NewReader(raw))
 	if err != nil {
 		return MailMessage{}, fmt.Errorf("mailarchive: parse message: read envelope: %w", err)
@@ -36,7 +38,7 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 
 	from, err := addressList(env, "From")
 	if err != nil || len(from) == 0 || from[0].Address == "" {
-		return MailMessage{}, fmt.Errorf("mailarchive: parse message: missing 'From' address (%q)", hash)
+		return MailMessage{}, fmt.Errorf("mailarchive: parse message: missing 'From' address (%q)", env.GetHeader("Subject"))
 	}
 
 	to, err := addressList(env, "To")
@@ -66,9 +68,7 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 		References: referenceRegex.FindAllString(env.GetHeader("References"), -1),
 	}
 
-	if hash != "" {
-		msg.Hash = &hash
-	} else if archived := env.GetHeader("Archived-At"); archived != "" {
+	if archived := env.GetHeader("Archived-At"); archived != "" {
 		if archivedHash := archivedHashRe.FindStringSubmatch(strings.TrimSpace(archived)); archivedHash != nil {
 			msg.Hash = &archivedHash[1]
 		}
@@ -79,7 +79,6 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 
 func addressList(env *enmime.Envelope, key string) ([]mail.Address, error) {
 	list, err := env.AddressList(key)
-
 	if err != nil {
 		// "From" is mandatory, other isn't
 		if errors.Is(err, mail.ErrHeaderNotPresent) || key != "From" {
@@ -106,7 +105,6 @@ func addressList(env *enmime.Envelope, key string) ([]mail.Address, error) {
 
 func parseDate(env *enmime.Envelope) *time.Time {
 	time, err := env.Date()
-
 	if err != nil {
 		return nil
 	}
