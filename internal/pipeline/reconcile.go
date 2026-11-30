@@ -41,7 +41,11 @@ func NewReconciler(store store.MessageStore, pool *pgxpool.Pool, fetcher Message
 
 func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (ReconcileReport, error) {
 	log.Debug(fmt.Sprintf("getting missing hash for %q/%q", list, bucket))
-	missingHashes, err := r.GetMissingHash(ctx, list, bucket)
+
+	query := NewQuery(r.pool)
+
+	missingHashes, err := query.GetMissingHash(ctx, list, bucket)
+
 	log.Debug(fmt.Sprintf("reconciling, missing hash: %d", len(missingHashes)))
 	if err != nil {
 		return ReconcileReport{}, err
@@ -100,36 +104,6 @@ func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (
 	}
 
 	return report, errors.Join(errs...)
-}
-
-func (r *Reconciler) GetMissingHash(ctx context.Context, list, bucket string) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT m.hash FROM manifest_entries m
-		WHERE m.list = $1 AND m.bucket = $2
-		AND NOT EXISTS (SELECT 1 FROM messages s
-					WHERE s.list = $1 AND s.bucket = $2 AND s.hash = m.hash)`,
-		list, bucket)
-	if err != nil {
-		return nil, fmt.Errorf("reconcile: find missing %s/%s: query: %w", list, bucket, err)
-	}
-	defer rows.Close()
-
-	var result []string
-
-	for rows.Next() {
-		var hash string
-		if err := rows.Scan(&hash); err != nil {
-			return nil, fmt.Errorf("reconcile: find missing %s/%s: scan: %w", list, bucket, err)
-		}
-
-		result = append(result, hash)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reconcile: find missing %s/%s: iterate: %w", list, bucket, err)
-	}
-
-	return result, nil
 }
 
 func chunked[T any](arr []T, size int) [][]T {
