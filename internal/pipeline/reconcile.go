@@ -39,7 +39,7 @@ func NewReconciler(store store.MessageStore, pool *pgxpool.Pool, fetcher Message
 	}
 }
 
-func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string, force bool) (ReconcileReport, error) {
+func (r *Reconciler) ReconcileBucket(ctx context.Context, list, bucket string) (ReconcileReport, error) {
 	log.Debug(fmt.Sprintf("getting missing hash for %q/%q", list, bucket))
 	missingHashes, err := r.GetMissingHash(ctx, list, bucket)
 	log.Debug(fmt.Sprintf("reconciling, missing hash: %d", len(missingHashes)))
