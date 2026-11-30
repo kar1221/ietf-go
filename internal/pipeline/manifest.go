@@ -46,7 +46,7 @@ func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket strin
 		return 0, fmt.Errorf("pipeline: refresh manifest %s/%s: has bucket: %w", list, bucket, err)
 	}
 
-	shouldRefresh := force || !isClosed(bucket) || !hasBucket
+	shouldRefresh := force || !IsClosed(bucket) || !hasBucket
 	if !shouldRefresh {
 		return 0, nil
 	}
@@ -110,7 +110,6 @@ func (m *Manifest) RefreshManifestBucket(ctx context.Context, list, bucket strin
 				entry_date = EXCLUDED.entry_date,
 				fetched_at = EXCLUDED.fetched_at`,
 				list, bucket, r.hash, r.fetchedAt, r.entryAt)
-
 			if err != nil {
 				return struct{}{}, fmt.Errorf("pipeline: refresh manifest %s/%s: upsert: %s: %w", list, bucket, r.hash, err)
 			}
@@ -131,7 +130,6 @@ func (m *Manifest) manifestHasBucket(ctx context.Context, list, bucket string) (
 	err := m.pool.QueryRow(ctx, `
 		SELECT COUNT(*)::int as count FROM manifest_entries
 		WHERE list = $1 AND bucket = $2`, list, bucket).Scan(&count)
-
 	if err != nil {
 		return false, err
 	}
@@ -139,7 +137,7 @@ func (m *Manifest) manifestHasBucket(ctx context.Context, list, bucket string) (
 	return count > 0, nil
 }
 
-func isClosed(bucket string) bool {
+func IsClosed(bucket string) bool {
 	parts := strings.Split(bucket, "-")
 	if len(parts) < 2 {
 		return true
