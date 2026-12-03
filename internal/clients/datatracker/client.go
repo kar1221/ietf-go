@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kar1221/ietf/internal/network"
+	"github.com/kar1221/ietf-go/internal/network"
 )
 
 type Client struct {
