@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/kar1221/ietf/internal/clients/mailarchive"
+	"github.com/kar1221/ietf-go/internal/clients/mailarchive"
 )
 
 type UpsertResult string

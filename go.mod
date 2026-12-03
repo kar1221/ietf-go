@@ -1,4 +1,4 @@
-module github.com/kar1221/ietf
+module github.com/kar1221/ietf-go
 
 go 1.27.1
 

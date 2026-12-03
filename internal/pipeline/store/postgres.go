@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kar1221/ietf/internal/clients/mailarchive"
-	"github.com/kar1221/ietf/internal/db"
-	"github.com/kar1221/ietf/internal/logger"
+	"github.com/kar1221/ietf-go/internal/clients/mailarchive"
+	"github.com/kar1221/ietf-go/internal/db"
+	"github.com/kar1221/ietf-go/internal/logger"
 )
 
 var log = logger.New("store")
