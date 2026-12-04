@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kar1221/ietf/internal/clients/cache"
-	"github.com/kar1221/ietf/internal/logger"
-	"github.com/kar1221/ietf/internal/network"
+	"github.com/kar1221/ietf-go/internal/clients/cache"
+	"github.com/kar1221/ietf-go/internal/logger"
+	"github.com/kar1221/ietf-go/internal/network"
 )
 
 var log = logger.New("mailarchive")

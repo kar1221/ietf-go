@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kar1221/ietf/internal/logger"
+	"github.com/kar1221/ietf-go/internal/logger"
 )
 
 var (

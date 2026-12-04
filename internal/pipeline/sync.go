@@ -8,10 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kar1221/ietf/internal/clients/mailarchive"
-	"github.com/kar1221/ietf/internal/logger"
-	"github.com/kar1221/ietf/internal/pipeline/store"
-	"github.com/kar1221/ietf/internal/rsync"
+	"github.com/kar1221/ietf-go/internal/clients/mailarchive"
+	"github.com/kar1221/ietf-go/internal/logger"
+	"github.com/kar1221/ietf-go/internal/pipeline/store"
+	"github.com/kar1221/ietf-go/internal/rsync"
 )
 
 type Syncer struct {

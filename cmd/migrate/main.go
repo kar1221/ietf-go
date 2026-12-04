@@ -6,8 +6,8 @@ import (
 	"os"
 
 	"github.com/joho/godotenv"
-	"github.com/kar1221/ietf/internal/db"
-	"github.com/kar1221/ietf/internal/logger"
+	"github.com/kar1221/ietf-go/internal/db"
+	"github.com/kar1221/ietf-go/internal/logger"
 )
 
 var log = logger.New("migrate.main")

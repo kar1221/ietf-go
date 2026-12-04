@@ -10,12 +10,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
-	"github.com/kar1221/ietf/internal/clients/mailarchive"
-	"github.com/kar1221/ietf/internal/db"
-	"github.com/kar1221/ietf/internal/logger"
-	"github.com/kar1221/ietf/internal/pipeline"
-	"github.com/kar1221/ietf/internal/pipeline/store"
-	"github.com/kar1221/ietf/internal/rsync"
+	"github.com/kar1221/ietf-go/internal/clients/mailarchive"
+	"github.com/kar1221/ietf-go/internal/db"
+	"github.com/kar1221/ietf-go/internal/logger"
+	"github.com/kar1221/ietf-go/internal/pipeline"
+	"github.com/kar1221/ietf-go/internal/pipeline/store"
+	"github.com/kar1221/ietf-go/internal/rsync"
 )
 
 var (
