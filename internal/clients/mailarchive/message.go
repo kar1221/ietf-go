@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -25,10 +26,7 @@ type MailMessage struct {
 	References []string
 }
 
-var (
-	referenceRegex = regexp.MustCompile(`<[^>]*>`)
-	archivedHashRe = regexp.MustCompile(`/([^/]+)/?>\s*$`)
-)
+var referenceRegex = regexp.MustCompile(`<[^>]*>`)
 
 // ParseMessage will parse the raw bytes of the mail and return a parsed MailMessage struct
 //
@@ -80,8 +78,8 @@ func ParseMessage(raw []byte, hash string) (MailMessage, error) {
 	if hash != "" {
 		msg.Hash = &hash
 	} else if archived := env.GetHeader("Archived-At"); archived != "" {
-		if archivedHash := archivedHashRe.FindStringSubmatch(strings.TrimSpace(archived)); archivedHash != nil {
-			msg.Hash = &archivedHash[1]
+		if h := archivedAtHash(archived); h != "" {
+			msg.Hash = &h
 		}
 	}
 
@@ -130,4 +128,23 @@ func trimToPointer(s string) *string {
 	}
 
 	return &s
+}
+
+func archivedAtHash(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.Trim(value, "<>")
+
+	value = strings.Join(strings.Fields(value), "")
+
+	u, err := url.Parse(value)
+	if err != nil {
+		return ""
+	}
+
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) == 0 {
+		return ""
+	}
+
+	return parts[len(parts)-1]
 }
