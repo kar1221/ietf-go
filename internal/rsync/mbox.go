@@ -49,13 +49,6 @@ func (m *MBox) workingGroupExistsOnRemote(ctx context.Context, workingGroup stri
 }
 
 func (m *MBox) FetchWorkingGroup(ctx context.Context, list string) error {
-	dir := path.Join(m.dataPath, list)
-
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() || !isReadable(dir) {
-		return fmt.Errorf("rsync: open working group %q: %w", list, err)
-	}
-
 	exists := m.workingGroupExistsOnRemote(ctx, list)
 	if !exists {
 		return fmt.Errorf("rsync: file %q doesn't exist", list)
@@ -161,14 +154,4 @@ func (m *MBox) Read(ctx context.Context, list, bucket string) iter.Seq2[string, 
 			yield(chunk, nil)
 		}
 	}
-}
-
-func isReadable(dir string) bool {
-	f, err := os.Open(dir)
-	if err != nil {
-		return false
-	}
-	f.Close()
-
-	return true
 }
