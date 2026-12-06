@@ -87,7 +87,10 @@ func (r *Request) fetchOnce(ctx context.Context, req *http.Request) ([]byte, err
 		if err != nil {
 			return err
 		}
-		defer res.Body.Close()
+
+		defer func() {
+			_ = res.Body.Close()
+		}()
 
 		if res.StatusCode == http.StatusTooManyRequests {
 			after := r.parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
