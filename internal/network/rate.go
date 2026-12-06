@@ -49,9 +49,18 @@ func (p *TaskPool) SetInterval(interval time.Duration) bool {
 }
 
 func (p *TaskPool) SetIntervalFunc(fn func(t time.Duration) time.Duration) bool {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+
 	interval := fn(p.interval)
 
-	return p.SetInterval(interval)
+	if interval < 0 {
+		return false
+	}
+
+	p.interval = interval
+
+	return true
 }
 
 func (p *TaskPool) Schedule(ctx context.Context, fn func() error) error {
