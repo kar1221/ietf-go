@@ -1,3 +1,4 @@
+// Package rsync handles the rsync portal ietf provides
 package rsync
 
 import (
@@ -107,7 +108,9 @@ func (m *MBox) Read(ctx context.Context, list, bucket string) iter.Seq2[string, 
 			return
 		}
 
-		defer f.Close()
+		defer func() {
+			_ = f.Close()
+		}()
 
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(nil, 16*maxChunkSize)

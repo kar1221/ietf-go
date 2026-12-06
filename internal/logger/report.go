@@ -1,3 +1,4 @@
+// Package logger provides my own opinionated structured logging system
 package logger
 
 import (
@@ -26,9 +27,9 @@ func (r *Report) String() string {
 
 	tw := tabwriter.NewWriter(&body, 0, 4, 2, ' ', 0)
 	for _, row := range r.rows {
-		fmt.Fprintf(tw, "  %s\t%s\n", row[0], row[1])
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", row[0], row[1])
 	}
-	tw.Flush()
+	_ = tw.Flush()
 
 	return r.title + "\n" + body.String()
 }

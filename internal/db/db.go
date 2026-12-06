@@ -43,7 +43,7 @@ func WithTransaction[T any](ctx context.Context, pool *pgxpool.Pool, fn func(tx 
 
 	defer func() {
 		if !committed {
-			tx.Rollback(ctx)
+			_ = tx.Rollback(ctx)
 		}
 	}()
 
