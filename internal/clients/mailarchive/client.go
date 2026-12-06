@@ -5,13 +5,8 @@ package mailarchive
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"math/rand/v2"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/kar1221/ietf-go/internal/clients/cache"
@@ -26,27 +21,20 @@ const (
 	maxRetryDelay = 5 * time.Minute
 )
 
-type retryableError struct {
-	status int
-	after  time.Duration
-	url    string
-}
-
-func (e retryableError) Error() string {
-	return fmt.Sprintf("mailarchive: status %d for %q", e.status, e.url)
-}
-
 type Client struct {
-	httpc    *http.Client
-	taskPool *network.TaskPool
-	cache    *cache.InMemoryCache[string, []IndexEntry]
+	request *network.Request
+	cache   *cache.InMemoryCache[string, []IndexEntry]
 }
 
 func New() *Client {
+	httpc := &http.Client{Timeout: 30 * time.Second}
+	taskPool := network.NewTaskPool(2, 2*time.Second)
+
+	request := network.NewRequest(httpc, taskPool, maxRetryDelay)
+
 	return &Client{
-		httpc:    &http.Client{Timeout: 30 * time.Second},
-		taskPool: network.NewTaskPool(2, 2*time.Second),
-		cache:    cache.NewInMemoryCache[string, []IndexEntry](),
+		request: request,
+		cache:   cache.NewInMemoryCache[string, []IndexEntry](),
 	}
 }
 
@@ -128,111 +116,17 @@ func (c *Client) FetchDateIndexByBucket(ctx context.Context, list, bucket string
 }
 
 func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, error) {
-	const maxAttempts = 5
-	backoff := 3 * time.Second
-
-	var last error
-
-	for attempts := range maxAttempts {
-		body, err := c.fetchOnce(ctx, endPoint)
-
-		if err == nil {
-			return body, nil
-		}
-
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-
-		var retry *retryableError
-		if !errors.As(err, &retry) {
-			return nil, err
-		}
-
-		delay := max(backoff, retry.after)
-		delay += jitter(delay)
-
-		c.taskPool.Pause(delay)
-		c.taskPool.SetIntervalFunc(func(t time.Duration) time.Duration {
-			newSec := t.Seconds() * 1.1
-			log.Info("rate limit hit, increasing interval", "sec", newSec)
-			return time.Duration(newSec)
-		})
-		log.Info("retrying", "url", endPoint, "status", retry.status, "attempt", attempts+1, "delay", delay)
-
-		backoff *= 2
-		last = err
-	}
-
-	return nil, fmt.Errorf("mailarchive: %q failed after %d attempts: %w", endPoint, maxAttempts, last)
-}
-
-func (c *Client) fetchOnce(ctx context.Context, endPoint string) ([]byte, error) {
-	var body []byte
-
-	err := c.taskPool.Schedule(ctx, func() error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endPoint, nil)
-		if err != nil {
-			return err
-		}
-
-		req.Header.Set("User-Agent", network.UserAgent)
-
-		res, err := c.httpc.Do(req)
-		if err != nil {
-			return &retryableError{url: endPoint}
-		}
-		defer res.Body.Close()
-
-		if res.StatusCode == http.StatusOK {
-			b, readErr := io.ReadAll(res.Body)
-			body = b
-			return readErr
-		}
-
-		if res.StatusCode == http.StatusTooManyRequests {
-			after, _ := parseRetryAfter(res.Header.Get("Retry-After"), time.Now(), maxRetryDelay)
-
-			log.Debug("Retrying", "after", after.Seconds())
-
-			return &retryableError{status: res.StatusCode, after: after, url: endPoint}
-		}
-
-		return fmt.Errorf("mailarchive: status %d for %q", res.StatusCode, endPoint)
-	})
-
-	return body, err
-}
-
-func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) (time.Duration, bool) {
-	value = strings.TrimSpace(value)
-
-	if value == "" {
-		return 0, false
-	}
-
-	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
-		if seconds < 0 {
-			return 0, false
-		}
-
-		if seconds > int64(maxDelay/time.Second) {
-			return maxDelay, false
-		}
-
-		return time.Duration(seconds) * time.Second, true
-	}
-
-	retryTime, err := http.ParseTime(value)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endPoint, nil)
 	if err != nil {
-		return 0, false
+		return nil, err
 	}
 
-	delay := min(max(retryTime.Sub(now), 0), maxDelay)
+	req.Header.Set("user-agent", network.UserAgent)
 
-	return delay, true
-}
+	body, err := c.request.Fetch(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
-func jitter(d time.Duration) time.Duration {
-	return time.Duration(rand.Int64N(int64(d/2) + 1))
+	return body, nil
 }
