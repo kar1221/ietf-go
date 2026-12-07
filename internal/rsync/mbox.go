@@ -59,7 +59,7 @@ func (m *MBox) FetchWorkingGroup(ctx context.Context, list string) error {
 		"--partial",
 		"--safe-links",
 		endPoint+list,
-		m.dataPath,
+		m.dataPath+"/mail",
 	)
 
 	cmd.Stderr = os.Stderr
@@ -73,7 +73,7 @@ func (m *MBox) FetchWorkingGroup(ctx context.Context, list string) error {
 }
 
 func (m *MBox) GetLocalMessages(list string) ([]string, error) {
-	path := path.Join(m.dataPath, list)
+	path := path.Join(m.dataPath, "mail", list)
 
 	entries, err := os.ReadDir(path)
 	if err != nil {
@@ -95,7 +95,7 @@ func (m *MBox) GetLocalMessages(list string) ([]string, error) {
 
 func (m *MBox) Read(ctx context.Context, list, bucket string) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		f, err := os.Open(path.Join(m.dataPath, list, bucket+".mail"))
+		f, err := os.Open(path.Join(m.dataPath, "mail", list, bucket+".mail"))
 		if err != nil {
 			yield("", fmt.Errorf("rsync: open mbox %s/%s: %w", list, bucket, err))
 			return
