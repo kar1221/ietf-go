@@ -16,6 +16,19 @@ import (
 
 var log = logger.New("network")
 
+type RetryPolicy struct {
+	MaxAttempt int
+	BaseDelay  time.Duration
+	MaxDelay   time.Duration
+}
+
+func DefaultRetryPolicy() RetryPolicy {
+	return RetryPolicy{
+		MaxAttempt: 5,
+		BaseDelay:  3 * time.Second,
+		MaxDelay:   5 * time.Minute,
+	}
+}
 
 type Fetcher struct {
 	httpc     *http.Client
@@ -27,10 +40,11 @@ type Fetcher struct {
 type retryableError struct {
 	status int
 	after  time.Duration
+	url    string
 }
 
 func (e retryableError) Error() string {
-	return fmt.Sprintf("status %d", e.status)
+	return fmt.Sprintf("network: %s: status %d", e.url, e.status)
 }
 
 func NewFetcher(httpc *http.Client, taskPool *TaskPool, policy RetryPolicy, userAgent string) *Fetcher {
@@ -62,8 +76,8 @@ func (f *Fetcher) Fetch(ctx context.Context, req *http.Request) ([]byte, error) 
 	delay := f.policy.BaseDelay
 	var last error
 
-	for i := range 5 {
-		body, err := r.fetchOnce(ctx, req)
+	for attempt := 1; attempt <= f.policy.MaxAttempt; attempt++ {
+		body, err := f.fetchOnce(ctx, req)
 
 		if err == nil {
 			return body, nil
@@ -78,24 +92,30 @@ func (f *Fetcher) Fetch(ctx context.Context, req *http.Request) ([]byte, error) 
 			return nil, err
 		}
 
+		last = err
+		if attempt == f.policy.MaxAttempt {
+			break
+		}
+
+		wait := max(delay, retry.after)
+		wait += jitter(wait)
+
+		f.taskPool.Pause(wait)
+
 		log.Error(fmt.Sprintf("Rate limit hit for url: %q", req.URL.Path))
 
-		delay := max(backoff, retry.after)
-		delay += jitter(delay)
+		log.Warn("rate limited",
+			"url", req.URL.Redacted(),
+			"status", retry.status,
+			"attempt", attempt,
+			"retry_after", retry.after,
+			"delay", wait)
 
-		r.taskPool.Pause(delay)
-		r.taskPool.SetIntervalFunc(func(t time.Duration) time.Duration {
-			newSec := t.Seconds() + 1
-			log.Info("rate limit hit, increasing interval", "sec", newSec)
-			return time.Duration(newSec)
-		})
-		log.Info("retrying", "url", req.URL.Path, "status", retry.status, "attempt", i+1, "delay", delay)
-
-		backoff *= 2
-		last = err
+		delay = min(delay*2, f.policy.MaxDelay)
 	}
 
-	return nil, fmt.Errorf("network: %q failed after %d attempts: %w", req.URL.Path, 5, last)
+	return nil, fmt.Errorf("network: %q failed after %d attempts: %w",
+		req.URL.Redacted(), f.policy.MaxAttempt, last)
 }
 
 func (f *Fetcher) fetchOnce(ctx context.Context, req *http.Request) ([]byte, error) {
@@ -111,19 +131,22 @@ func (f *Fetcher) fetchOnce(ctx context.Context, req *http.Request) ([]byte, err
 			_ = res.Body.Close()
 		}()
 
-		if res.StatusCode == http.StatusTooManyRequests {
-			after := r.parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
+		switch res.StatusCode {
+		case http.StatusTooManyRequests:
+			after := parseRetryAfter(res.Header.Get("Retry-After"), time.Now(), f.policy.MaxDelay)
 
-			return &retryableError{status: res.StatusCode, after: after}
-		}
-
-		if res.StatusCode == http.StatusOK {
+			return &retryableError{
+				status: res.StatusCode,
+				after:  after,
+				url:    req.URL.Redacted(),
+			}
+		case http.StatusOK:
 			b, readErr := io.ReadAll(res.Body)
 			body = b
 			return readErr
+		default:
+			return fmt.Errorf("network: status %d for %q", res.StatusCode, req.URL.Path)
 		}
-
-		return fmt.Errorf("network: status %d for %q", res.StatusCode, req.URL.Path)
 	})
 	if err != nil {
 		return nil, err
@@ -132,7 +155,7 @@ func (f *Fetcher) fetchOnce(ctx context.Context, req *http.Request) ([]byte, err
 	return body, nil
 }
 
-func (r *Request) parseRetryAfter(value string, now time.Time) time.Duration {
+func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) time.Duration {
 	value = strings.TrimSpace(value)
 
 	if value == "" {
@@ -144,8 +167,8 @@ func (r *Request) parseRetryAfter(value string, now time.Time) time.Duration {
 			return 0
 		}
 
-		if seconds > int64(r.maxDelay/time.Second) {
-			return r.maxDelay
+		if seconds > int64(maxDelay/time.Second) {
+			return maxDelay
 		}
 
 		return time.Duration(seconds) * time.Second
@@ -156,7 +179,7 @@ func (r *Request) parseRetryAfter(value string, now time.Time) time.Duration {
 		return 0
 	}
 
-	delay := min(max(retryTime.Sub(now), 0), r.maxDelay)
+	delay := min(max(retryTime.Sub(now), 0), maxDelay)
 
 	return delay
 }
