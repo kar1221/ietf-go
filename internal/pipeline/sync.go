@@ -15,7 +15,6 @@ import (
 )
 
 type Syncer struct {
-	client     *mailarchive.Client
 	mbox       *rsync.MBox
 	pool       *pgxpool.Pool
 	store      store.MessageStore
@@ -23,10 +22,9 @@ type Syncer struct {
 	reconciler *Reconciler
 }
 
-func NewSyncer(mbox *rsync.MBox, client *mailarchive.Client, pool *pgxpool.Pool, store store.MessageStore, manifest *Manifest, reconciler *Reconciler) *Syncer {
+func NewSyncer(mbox *rsync.MBox, pool *pgxpool.Pool, store store.MessageStore, manifest *Manifest, reconciler *Reconciler) *Syncer {
 	return &Syncer{
 		mbox:       mbox,
-		client:     client,
 		pool:       pool,
 		store:      store,
 		manifest:   manifest,
