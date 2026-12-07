@@ -15,7 +15,7 @@ type TaskPool struct {
 }
 
 func NewTaskPool(maxConcurrent int, minInterval time.Duration) *TaskPool {
-	if maxConcurrent < 0 {
+	if maxConcurrent <= 0 {
 		maxConcurrent = 1
 	}
 
