@@ -12,22 +12,21 @@ import (
 )
 
 const (
-	BASE          = "https://datatracker.ietf.org"
-	maxRetryDelay = 5 * time.Minute
+	BASE = "https://datatracker.ietf.org"
 )
 
 type Client struct {
-	request *network.Request
+	fetcher *network.Fetcher
 }
 
-func New() *Client {
+func New(userAgent string) *Client {
 	httpc := &http.Client{Timeout: 30 * time.Second}
 	taskPool := network.NewTaskPool(2, 1*time.Second)
 
-	request := network.NewRequest(httpc, taskPool, maxRetryDelay)
+	fetcher := network.NewFetcher(httpc, taskPool, network.DefaultRetryPolicy(), userAgent)
 
 	return &Client{
-		request: request,
+		fetcher: fetcher,
 	}
 }
 
@@ -57,9 +56,9 @@ func (c *Client) fetchJSON[T any](ctx context.Context, path string) (T, error) {
 	}
 
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("user-agent", network.UserAgent)
+	req.Header.Set("user-agent", network.DefaultUserAgent)
 
-	raw, err := c.request.Fetch(ctx, req)
+	raw, err := c.fetcher.Fetch(ctx, req)
 	if err != nil {
 		return out, err
 	}
