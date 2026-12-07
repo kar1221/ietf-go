@@ -17,7 +17,11 @@ func main() {
 		log.Fatal("Cannot load .env file")
 	}
 
-	logger.Setup()
+	level, ok := os.LookupEnv("LOG_LEVEL")
+	if !ok {
+		level = "info"
+	}
+	logger.Setup(level)
 
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
