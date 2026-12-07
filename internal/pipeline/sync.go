@@ -77,7 +77,7 @@ func (s *Syncer) syncMailMessages(ctx context.Context, list string, force bool) 
 
 		count, err := s.manifest.RefreshManifestBucket(ctx, list, bucket, force)
 		if err != nil {
-			log.Error(fmt.Sprintf("manifest refresh failed for %q/%q, skipping...", list, bucket))
+			log.Error(fmt.Sprintf("manifest refresh failed for %q/%q, skipping...: %q", list, bucket, err.Error()))
 			continue
 		}
 
@@ -92,6 +92,8 @@ func (s *Syncer) syncMailMessages(ctx context.Context, list string, force bool) 
 				log.Error(err.Error())
 				continue
 			}
+		} else {
+			log.Info("No messages in this bucket to be upserted")
 		}
 
 		log.Info(fmt.Sprintf("synced bucket %q", bucket))
@@ -126,7 +128,13 @@ func (s *Syncer) upsertBucket(ctx context.Context, list, bucket string, force bo
 
 	query := NewQuery(s.pool)
 
-	for raw := range s.mbox.Read(ctx, list, bucket) {
+	for raw, err := range s.mbox.Read(ctx, list, bucket) {
+		if err != nil {
+			log.Error(err.Error())
+			continue
+		}
+
+		log.Debug("mbox.read hit")
 		message, merr := mailarchive.ParseMessage([]byte(raw), "")
 		if merr != nil {
 			log.Error(merr.Error())
@@ -137,6 +145,7 @@ func (s *Syncer) upsertBucket(ctx context.Context, list, bucket string, force bo
 		// this mbox copy is not part of the canonical mirror. Reconcile
 		// will download the canonical entry if the date index has one.
 		if message.Hash == nil {
+			log.Debug("Message has no Archived-At header or Archived-At header has an empty value, skipping...")
 			continue
 		}
 		if _, ok := canonical[*message.Hash]; !ok {
@@ -148,6 +157,7 @@ func (s *Syncer) upsertBucket(ctx context.Context, list, bucket string, force bo
 			return err
 		}
 		if saved && !force {
+			log.Info(fmt.Sprintf("Message %q is saved, skipping", *message.Hash))
 			continue
 		}
 
