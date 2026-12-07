@@ -36,33 +36,6 @@ func (p *TaskPool) Pause(d time.Duration) {
 	}
 }
 
-func (p *TaskPool) SetInterval(interval time.Duration) bool {
-	if interval < 0 {
-		return false
-	}
-
-	p.mutex.Lock()
-	p.interval = interval
-	p.mutex.Unlock()
-
-	return true
-}
-
-func (p *TaskPool) SetIntervalFunc(fn func(t time.Duration) time.Duration) bool {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-
-	interval := fn(p.interval)
-
-	if interval < 0 {
-		return false
-	}
-
-	p.interval = interval
-
-	return true
-}
-
 func (p *TaskPool) Schedule(ctx context.Context, fn func() error) error {
 	select {
 	case p.semaphore <- struct{}{}:
