@@ -17,23 +17,22 @@ import (
 var log = logger.New("mailarchive")
 
 const (
-	BASE          = "https://mailarchive.ietf.org"
-	maxRetryDelay = 5 * time.Minute
+	BASE = "https://mailarchive.ietf.org"
 )
 
 type Client struct {
-	request *network.Request
+	fetcher *network.Fetcher
 	cache   *cache.InMemoryCache[string, []IndexEntry]
 }
 
-func New() *Client {
+func New(userAgent string) *Client {
 	httpc := &http.Client{Timeout: 30 * time.Second}
 	taskPool := network.NewTaskPool(2, 2*time.Second)
 
-	request := network.NewRequest(httpc, taskPool, maxRetryDelay)
+	fetcher := network.NewFetcher(httpc, taskPool, network.DefaultRetryPolicy(), userAgent)
 
 	return &Client{
-		request: request,
+		fetcher: fetcher,
 		cache:   cache.NewInMemoryCache[string, []IndexEntry](),
 	}
 }
@@ -121,9 +120,9 @@ func (c *Client) fetchScheduled(ctx context.Context, endPoint string) ([]byte, e
 		return nil, err
 	}
 
-	req.Header.Set("user-agent", network.UserAgent)
+	req.Header.Set("user-agent", network.DefaultUserAgent)
 
-	body, err := c.request.Fetch(ctx, req)
+	body, err := c.fetcher.Fetch(ctx, req)
 	if err != nil {
 		return nil, err
 	}
