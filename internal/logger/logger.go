@@ -96,13 +96,8 @@ func SetLevel(lv Level) { minLevel.Store(int32(lv)) }
 
 func CurrentLevel() Level { return Level(minLevel.Load()) }
 
-func Setup() {
-	raw, ok := os.LookupEnv("LOG_LEVEL")
-	if !ok || strings.TrimSpace(raw) == "" {
-		return
-	}
-
-	lv, err := ParseLevel(raw)
+func Setup(level string) {
+	lv, err := ParseLevel(level)
 	if err != nil {
 		// out is not used here on purpose: Setup may run before output is
 		// configured, and this must always be visible.
