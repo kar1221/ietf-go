@@ -16,10 +16,12 @@ import (
 
 var log = logger.New("network")
 
-type Request struct {
-	httpc    *http.Client
-	taskPool *TaskPool
-	maxDelay time.Duration
+
+type Fetcher struct {
+	httpc     *http.Client
+	taskPool  *TaskPool
+	policy    RetryPolicy
+	userAgent string
 }
 
 type retryableError struct {
@@ -31,16 +33,33 @@ func (e retryableError) Error() string {
 	return fmt.Sprintf("status %d", e.status)
 }
 
-func NewRequest(httpc *http.Client, taskPool *TaskPool, maxDelay time.Duration) *Request {
-	return &Request{
-		httpc:    httpc,
-		taskPool: taskPool,
-		maxDelay: maxDelay,
+func NewFetcher(httpc *http.Client, taskPool *TaskPool, policy RetryPolicy, userAgent string) *Fetcher {
+	if policy.MaxAttempt <= 0 {
+		policy.MaxAttempt = 1
+	}
+
+	if policy.BaseDelay < 0 {
+		policy.BaseDelay = 0
+	}
+
+	if policy.MaxDelay < policy.BaseDelay {
+		policy.MaxDelay = policy.BaseDelay
+	}
+
+	return &Fetcher{
+		httpc:     httpc,
+		taskPool:  taskPool,
+		policy:    policy,
+		userAgent: userAgent,
 	}
 }
 
-func (r *Request) Fetch(ctx context.Context, req *http.Request) ([]byte, error) {
-	backoff := 3 * time.Second
+func (f *Fetcher) Fetch(ctx context.Context, req *http.Request) ([]byte, error) {
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", f.userAgent)
+	}
+
+	delay := f.policy.BaseDelay
 	var last error
 
 	for i := range 5 {
@@ -79,11 +98,11 @@ func (r *Request) Fetch(ctx context.Context, req *http.Request) ([]byte, error) 
 	return nil, fmt.Errorf("network: %q failed after %d attempts: %w", req.URL.Path, 5, last)
 }
 
-func (r *Request) fetchOnce(ctx context.Context, req *http.Request) ([]byte, error) {
+func (f *Fetcher) fetchOnce(ctx context.Context, req *http.Request) ([]byte, error) {
 	var body []byte
 
-	err := r.taskPool.Schedule(ctx, func() error {
-		res, err := r.httpc.Do(req)
+	err := f.taskPool.Schedule(ctx, func() error {
+		res, err := f.httpc.Do(req)
 		if err != nil {
 			return err
 		}
