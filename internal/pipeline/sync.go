@@ -34,15 +34,7 @@ func NewSyncer(mbox *rsync.MBox, client *mailarchive.Client, pool *pgxpool.Pool,
 	}
 }
 
-func (s *Syncer) Run(ctx context.Context, list string, force bool) error {
-	if err := s.syncMailMessages(ctx, list, force); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (s *Syncer) syncMailMessages(ctx context.Context, list string, force bool) error {
+func (s *Syncer) SyncMailMessages(ctx context.Context, list string, force bool) error {
 	log.Info("rsyncing remote messages")
 	if err := s.mbox.FetchWorkingGroup(ctx, list); err != nil {
 		return err
